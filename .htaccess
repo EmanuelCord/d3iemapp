@@ -1,0 +1,68 @@
+# ==============================================================================
+# HARMONY FITNESS PWA - LITESPEED / APACHE HARDENED SECURITY CONFIGURATION v3.0
+# Arquitectura Blindada contra Ataques Automatizados, Escaneos con IA y Fuzzing
+# ==============================================================================
+
+DirectoryIndex index.php
+ServerSignature Off
+
+# 1. Deshabilitar listado de directorios (Directory Browsing)
+Options -Indexes -MultiViews
+
+# 2. Forzar HTTPS y Prevención de Clickjacking / Inyecciones de Cabeceras
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /
+
+    # Bloquear Métodos HTTP No Permitidos (Solo permitir GET, POST, HEAD)
+    RewriteCond %{REQUEST_METHOD} !^(GET|POST|HEAD)$ [NC]
+    RewriteRule .* - [F,L]
+
+    # Bloquear intentos de Path Traversal y LFI/RFI en URI
+    RewriteCond %{THE_REQUEST} (\\|\.\.\/|\.\.\\) [NC,OR]
+    RewriteCond %{QUERY_STRING} (proc\/self\/environ|etc\/passwd) [NC,OR]
+    RewriteCond %{QUERY_STRING} (base64_encode|base64_decode|system\(|eval\(|exec\() [NC,OR]
+    RewriteCond %{QUERY_STRING} (union([\s\S]*?)select|select([\s\S]*?)from|information_schema) [NC]
+    RewriteRule .* - [F,L]
+
+    # Bloquear acceso HTTP directo a carpetas internas del sistema
+    RewriteRule ^(app|includes|views|data|database|data\/logs|data\/ratelimit)/ - [F,L,NC]
+</IfModule>
+
+# 3. Bloqueo estricto de extensiones y archivos sensibles (100% compatible con Hostinger LiteSpeed)
+<FilesMatch "(^\.|\.(sql|sqlite|db|log|ini|env|bak|sh|git|tar|gz|zip|md|yml|yaml|conf)$)">
+    Require all denied
+</FilesMatch>
+
+<Files "catalog_products.json">
+    Require all denied
+</Files>
+
+<Files "manifest.json">
+    Require all granted
+</Files>
+
+# 4. Encabezados de Seguridad (OWASP / CSP)
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "SAMEORIGIN"
+    Header set X-XSS-Protection "1; mode=block"
+    Header set Referrer-Policy "strict-origin-when-cross-origin"
+    Header set Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=()"
+
+    # Content Security Policy (CSP) compatible con Google Fonts, Alpine.js, Instant.page y Bootstrap CDN
+    Header set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://cdn.jsdelivr.net https://fonts.googleapis.com https://fonts.gstatic.com; manifest-src 'self'; frame-ancestors 'self';"
+
+    # Páginas dinámicas PHP, Service Worker, manifest, CSS y JS: sin caché para reflejar cambios al instante
+    <FilesMatch "(sw\.js|manifest\.json|\.(php|html?|css|js))$">
+        Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+        Header set Pragma "no-cache"
+        Header set Expires "0"
+        Header set X-LiteSpeed-Cache-Control "no-cache"
+    </FilesMatch>
+
+    # Imágenes, fuentes e iconos: revalidación obligatoria (evita iconos o fotos obsoletas)
+    <FilesMatch "\.(webp|png|jpg|jpeg|svg|woff2|ico)$">
+        Header set Cache-Control "no-cache, must-revalidate"
+    </FilesMatch>
+</IfModule>

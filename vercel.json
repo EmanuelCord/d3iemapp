@@ -1,0 +1,13 @@
+{
+  "functions": {
+    "api/index.php": {
+      "runtime": "vercel-php@0.7.3",
+      "includeFiles": "{*.php,app/**,includes/**,data/d3iem.sqlite,views/**}"
+    }
+  },
+  "routes": [
+    { "src": "^/$", "dest": "/api/index.php?__route=catalogo.php" },
+    { "src": "^/([a-zA-Z0-9_-]+\\.php)$", "dest": "/api/index.php?__route=$1" },
+    { "src": "^/(app|includes|data|database|views)/.*$", "dest": "/api/index.php?__route=catalogo.php" }
+  ]
+}

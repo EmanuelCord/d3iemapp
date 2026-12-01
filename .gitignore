@@ -1,0 +1,11 @@
+# Ignorar archivos temporales, logs y locks locales
+*.zip
+*.log
+.DS_Store
+Thumbs.db
+data/*.lock
+data/.env.php
+data/ratelimit/*.json
+data/logs/*
+!data/logs/.gitkeep
+!data/d3iem.sqlite

@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" fill="none">
+  <defs>
+    <linearGradient id="bgStudio" x1="0" y1="0" x2="800" y2="600" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F1F3F6"/>
+      <stop offset="100%" stop-color="#DCE0E5"/>
+    </linearGradient>
+    <linearGradient id="drillRed" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#C91D29"/>
+      <stop offset="100%" stop-color="#8E0E17"/>
+    </linearGradient>
+    <linearGradient id="drillGray" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6B6B6B"/>
+      <stop offset="100%" stop-color="#424242"/>
+    </linearGradient>
+    <linearGradient id="steelBit" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#D7DCE2"/>
+      <stop offset="50%" stop-color="#9B9B9B"/>
+      <stop offset="100%" stop-color="#666B70"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#bgStudio)"/>
+  <ellipse cx="400" cy="492" rx="250" ry="26" fill="#000000" fill-opacity="0.12"/>
+
+  <!-- Broca helicoidal -->
+  <rect x="520" y="183" width="165" height="14" rx="4" fill="url(#steelBit)"/>
+  <path d="M545 183 L565 197 M575 183 L595 197 M605 183 L625 197 M635 183 L655 197" stroke="#565656" stroke-width="4" stroke-linecap="round"/>
+  <polygon points="685,183 704,190 685,197" fill="#7A8086"/>
+
+  <!-- Mandril metálico -->
+  <rect x="448" y="158" width="74" height="64" rx="6" fill="url(#drillGray)" stroke="#333333" stroke-width="2"/>
+  <rect x="462" y="158" width="14" height="64" fill="#9B9B9B" opacity="0.5"/>
+  <rect x="492" y="162" width="12" height="56" fill="#2A2A2A"/>
+  <rect x="430" y="166" width="22" height="48" rx="4" fill="#B7131E"/>
+
+  <!-- Cuerpo principal del taladro percutor -->
+  <path d="M185 152 C185 135 205 128 232 128 H402 C422 128 434 140 434 158 V222 C434 240 420 250 400 250 H258 L244 268 H192 C174 268 166 254 166 236 V176 C166 162 174 152 185 152 Z" fill="url(#drillRed)"/>
+  <!-- Rejillas de ventilación y detalles en gris oscuro -->
+  <rect x="210" y="148" width="108" height="72" rx="12" fill="url(#drillGray)"/>
+  <g stroke="#2F3032" stroke-width="4" stroke-linecap="round">
+    <line x1="226" y1="164" x2="278" y2="164"/>
+    <line x1="226" y1="178" x2="278" y2="178"/>
+    <line x1="226" y1="192" x2="278" y2="192"/>
+    <line x1="226" y1="206" x2="278" y2="206"/>
+  </g>
+  <rect x="334" y="144" width="68" height="24" rx="6" fill="#565656"/>
+  <circle cx="384" cy="156" r="6" fill="#9B9B9B"/>
+
+  <!-- Empuñadura auxiliar frontal -->
+  <rect x="406" y="250" width="32" height="156" rx="14" fill="url(#drillGray)"/>
+  <rect x="402" y="246" width="40" height="22" rx="6" fill="#B7131E"/>
+
+  <!-- Empuñadura principal trasera + gatillo -->
+  <path d="M214 264 H274 L298 424 H228 L206 286 C204 274 208 264 214 264 Z" fill="url(#drillGray)"/>
+  <path d="M222 278 H266 L284 404 H238 L222 278 Z" fill="#3B3B3B"/>
+  <!-- Gatillo rojo -->
+  <path d="M274 268 H302 C308 268 310 278 304 294 H278 L274 268 Z" fill="#B7131E"/>
+
+  <!-- Batería 20V en base -->
+  <rect x="196" y="422" width="138" height="58" rx="10" fill="#474747"/>
+  <rect x="206" y="422" width="118" height="16" rx="4" fill="#B7131E"/>
+  <rect x="218" y="452" width="48" height="10" rx="3" fill="#9B9B9B"/>
+</svg>
