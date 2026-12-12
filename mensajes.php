@@ -133,11 +133,11 @@ if ($orderCodeParam !== '' && $_SERVER['REQUEST_METHOD'] === 'GET') {
 
     $subjSearch = 'Consulta sobre Pedido ' . $orderCodeParam;
     if ($isAdminMsg) {
-        $stmtFindOrdMsg = $pdo->prepare("SELECT id FROM messages WHERE subject LIKE :sub AND folder != 'Papelera' ORDER BY id DESC LIMIT 1");
+        $stmtFindOrdMsg = $pdo->prepare("SELECT id FROM messages WHERE LOWER(COALESCE(subject, '')) LIKE LOWER(:sub) AND folder != 'Papelera' ORDER BY id DESC LIMIT 1");
         $stmtFindOrdMsg->execute([':sub' => '%' . $orderCodeParam . '%']);
     } else {
         $ordMsgFilter = build_message_owner_filter($msgIdentity, 'ordm_');
-        $stmtFindOrdMsg = $pdo->prepare("SELECT id FROM messages WHERE subject LIKE :sub AND folder != 'Papelera' AND " . $ordMsgFilter['sql'] . " ORDER BY id DESC LIMIT 1");
+        $stmtFindOrdMsg = $pdo->prepare("SELECT id FROM messages WHERE LOWER(COALESCE(subject, '')) LIKE LOWER(:sub) AND folder != 'Papelera' AND " . $ordMsgFilter['sql'] . " ORDER BY id DESC LIMIT 1");
         $stmtFindOrdMsg->execute([':sub' => '%' . $orderCodeParam . '%'] + $ordMsgFilter['params']);
     }
     $foundId = (int)$stmtFindOrdMsg->fetchColumn();
@@ -174,7 +174,7 @@ if ($orderCodeParam !== '' && $_SERVER['REQUEST_METHOD'] === 'GET') {
             ':b'    => $initialBubbles,
             ':t'    => date('g:i A')
         ]);
-        $openMsgId = (int)$pdo->lastInsertId();
+        $openMsgId = d3iem_last_insert_id($pdo, 'messages');
     }
 }
 
@@ -516,7 +516,7 @@ if ($labelFilter !== '') {
 }
 
 if ($q !== '') {
-    $sql .= " AND (sender LIKE :q OR subject LIKE :q2 OR body LIKE :q3)";
+    $sql .= " AND (LOWER(COALESCE(sender, '')) LIKE LOWER(:q) OR LOWER(COALESCE(subject, '')) LIKE LOWER(:q2) OR LOWER(COALESCE(body, '')) LIKE LOWER(:q3))";
     $params[':q']  = "%$q%";
     $params[':q2'] = "%$q%";
     $params[':q3'] = "%$q%";

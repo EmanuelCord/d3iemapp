@@ -140,7 +140,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ':qlabel'  => $qtyLabel,
                     ':amt'     => $netAmount,
                 ]);
-                $newOrderId = (int)$pdo->lastInsertId();
+                $newOrderId = d3iem_last_insert_id($pdo, 'orders');
 
                 $itemSku = $matchedProduct ? (string)$matchedProduct['sku'] : ('POS-' . $orderCode);
                 $stmtItem = $pdo->prepare("
@@ -227,13 +227,13 @@ if ($clientParam > 0) {
     $like = '%' . $q . '%';
     $stmtSearch = $pdo->prepare("
         SELECT * FROM clients
-        WHERE name LIKE :q1
-           OR first_name LIKE :q2
-           OR last_name LIKE :q3
-           OR email LIKE :q4
-           OR phone LIKE :q5
-           OR COALESCE(cuit_cuil, '') LIKE :q6
-           OR COALESCE(razon_social, '') LIKE :q7
+        WHERE LOWER(COALESCE(name, '')) LIKE LOWER(:q1)
+           OR LOWER(COALESCE(first_name, '')) LIKE LOWER(:q2)
+           OR LOWER(COALESCE(last_name, '')) LIKE LOWER(:q3)
+           OR LOWER(COALESCE(email, '')) LIKE LOWER(:q4)
+           OR LOWER(COALESCE(phone, '')) LIKE LOWER(:q5)
+           OR LOWER(COALESCE(cuit_cuil, '')) LIKE LOWER(:q6)
+           OR LOWER(COALESCE(razon_social, '')) LIKE LOWER(:q7)
         ORDER BY id DESC
         LIMIT 20
     ");

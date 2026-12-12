@@ -104,9 +104,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($validUp !== null) {
                     $newFileName = 'prod-' . bin2hex(random_bytes(6)) . '-' . $i . '.' . $validUp['ext'];
                     $destRel = 'assets/img/products/' . $newFileName;
-                    $destAbs = __DIR__ . '/' . $destRel;
-                    if (@move_uploaded_file($validUp['tmp_name'], $destAbs)) {
-                        $savedRelPath = $destRel;
+                    $savedUrl = d3iem_save_uploaded_image($validUp['tmp_name'], false, $destRel, (string)($validUp['mime'] ?? 'image/jpeg'));
+                    if ($savedUrl !== '') {
+                        $savedRelPath = $savedUrl;
                     }
                 }
 
@@ -116,16 +116,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if (preg_match('/^data:image\/(png|jpeg|jpg|webp|gif);base64,(.+)$/', $rawB64, $m)) {
                         $mimeSub = strtolower($m[1]);
                         $extB64 = 'jpg';
-                        if ($mimeSub === 'png') $extB64 = 'png';
-                        elseif ($mimeSub === 'webp') $extB64 = 'webp';
-                        elseif ($mimeSub === 'gif') $extB64 = 'gif';
+                        $mimeFull = 'image/jpeg';
+                        if ($mimeSub === 'png') {
+                            $extB64 = 'png';
+                            $mimeFull = 'image/png';
+                        } elseif ($mimeSub === 'webp') {
+                            $extB64 = 'webp';
+                            $mimeFull = 'image/webp';
+                        } elseif ($mimeSub === 'gif') {
+                            $extB64 = 'gif';
+                            $mimeFull = 'image/gif';
+                        }
                         $decodedBytes = base64_decode($m[2], true);
                         if ($decodedBytes !== false && strlen($decodedBytes) > 0 && @getimagesizefromstring($decodedBytes) !== false) {
                             $newFileName = 'prod-' . time() . '-' . mt_rand(100, 999) . '-' . $i . '.' . $extB64;
                             $destRel = 'assets/img/products/' . $newFileName;
-                            $destAbs = __DIR__ . '/' . $destRel;
-                            if (@file_put_contents($destAbs, $decodedBytes) !== false) {
-                                $savedRelPath = $destRel;
+                            $savedUrl = d3iem_save_uploaded_image($decodedBytes, true, $destRel, $mimeFull);
+                            if ($savedUrl !== '') {
+                                $savedRelPath = $savedUrl;
                             }
                         }
                     }

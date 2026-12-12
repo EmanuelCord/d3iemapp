@@ -113,7 +113,7 @@ $ordParams = [
 ];
 
 if ($q !== '') {
-    $stmtOrd = $pdo->prepare("SELECT * FROM orders WHERE $ownerSql AND (order_code LIKE :q OR client_name LIKE :q2 OR status LIKE :q3) ORDER BY id DESC");
+    $stmtOrd = $pdo->prepare("SELECT * FROM orders WHERE $ownerSql AND (LOWER(COALESCE(order_code, '')) LIKE LOWER(:q) OR LOWER(COALESCE(client_name, '')) LIKE LOWER(:q2) OR LOWER(COALESCE(status, '')) LIKE LOWER(:q3)) ORDER BY id DESC");
     $ordParams[':q']  = "%$q%";
     $ordParams[':q2'] = "%$q%";
     $ordParams[':q3'] = "%$q%";

@@ -18,13 +18,10 @@ function handle_client_avatar_upload(string $prefix, string $fallback): string {
     if ($valid === null) {
         return $fallback;
     }
-    $avatarDir = __DIR__ . '/assets/img/avatars';
-    if (!is_dir($avatarDir)) {
-        @mkdir($avatarDir, 0755, true);
-    }
     $newAv = 'assets/img/avatars/' . $prefix . bin2hex(random_bytes(6)) . '.' . $valid['ext'];
-    if (move_uploaded_file($valid['tmp_name'], __DIR__ . '/' . $newAv)) {
-        return $newAv;
+    $savedUrl = d3iem_save_uploaded_image($valid['tmp_name'], false, $newAv, (string)($valid['mime'] ?? 'image/jpeg'));
+    if ($savedUrl !== '') {
+        return $savedUrl;
     }
     return $fallback;
 }
@@ -370,7 +367,7 @@ if ($action === 'edit' && $editId > 0) {
 }
 
 if ($q !== '') {
-    $stmtCli = $pdo->prepare("SELECT * FROM clients WHERE name LIKE :q OR email LIKE :q2 OR phone LIKE :q3 ORDER BY id ASC");
+    $stmtCli = $pdo->prepare("SELECT * FROM clients WHERE LOWER(COALESCE(name, '')) LIKE LOWER(:q) OR LOWER(COALESCE(email, '')) LIKE LOWER(:q2) OR LOWER(COALESCE(phone, '')) LIKE LOWER(:q3) ORDER BY id ASC");
     $stmtCli->execute([':q' => "%$q%", ':q2' => "%$q%", ':q3' => "%$q%"]);
 } else {
     $stmtCli = $pdo->query("SELECT * FROM clients ORDER BY id ASC");

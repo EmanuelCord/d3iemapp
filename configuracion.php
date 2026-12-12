@@ -50,14 +50,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $validAvatar = harmony_validate_uploaded_image($_FILES['avatar_file'] ?? [], 5 * 1024 * 1024);
             if ($validAvatar !== null) {
-                $avatarDir = __DIR__ . '/assets/img/avatars';
-                if (!is_dir($avatarDir)) {
-                    @mkdir($avatarDir, 0755, true);
-                }
                 $prefix = !empty($_SESSION['client_id']) ? 'client-' : 'user-';
                 $newAv = 'assets/img/avatars/' . $prefix . (int)$currentUser['id'] . '-' . bin2hex(random_bytes(6)) . '.' . $validAvatar['ext'];
-                if (move_uploaded_file($validAvatar['tmp_name'], __DIR__ . '/' . $newAv)) {
-                    $avatarPath = $newAv;
+                $savedUrl = d3iem_save_uploaded_image($validAvatar['tmp_name'], false, $newAv, (string)($validAvatar['mime'] ?? 'image/jpeg'));
+                if ($savedUrl !== '') {
+                    $avatarPath = $savedUrl;
                 }
             }
 

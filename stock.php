@@ -74,7 +74,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 if ($q !== '') {
-    $stmtStk = $pdo->prepare("SELECT * FROM products WHERE name LIKE :q OR category LIKE :q2 OR sku LIKE :q3 ORDER BY id DESC");
+    $stmtStk = $pdo->prepare("SELECT * FROM products WHERE LOWER(COALESCE(name, '')) LIKE LOWER(:q) OR LOWER(COALESCE(category, '')) LIKE LOWER(:q2) OR LOWER(COALESCE(sku, '')) LIKE LOWER(:q3) ORDER BY id DESC");
     $stmtStk->execute([':q' => "%$q%", ':q2' => "%$q%", ':q3' => "%$q%"]);
 } else {
     $stmtStk = $pdo->query("SELECT * FROM products ORDER BY id DESC");

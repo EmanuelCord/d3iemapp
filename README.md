@@ -1,8 +1,9 @@
 # D3IEM Soluciones — Constructora y Ferretería PWA + Punto de Venta
 
-Aplicación web progresiva (PWA) en **PHP 8 + SQLite/MySQL** para gestión de catálogo, clientes, pedidos, stock, mensajería y **Punto de Venta (POS)** de **D3IEM Soluciones** (constructora y ferretería).
+Aplicación web progresiva (PWA) en **PHP 8 + Supabase (PostgreSQL) / SQLite / MySQL** para gestión de catálogo, clientes, pedidos, stock, mensajería y **Punto de Venta (POS)** de **D3IEM Soluciones** (constructora y ferretería).
 
 - **Repositorio GitHub:** `https://github.com/EmanuelCord/d3iemapp.git`
+- **Catálogo / App en Vercel:** `https://catalogo-deiem.vercel.app/`
 
 ---
 
@@ -22,9 +23,10 @@ Aplicación web progresiva (PWA) en **PHP 8 + SQLite/MySQL** para gestión de ca
 
 - **Git** instalado.
 - **PHP 8.1+** (probado en PHP 8.3) con las extensiones habilitadas:
-  - `pdo_sqlite` y `sqlite3` (base de datos local automática sin necesidad de MySQL)
+  - `pdo_sqlite` y `sqlite3` (base de datos local automática sin necesidad de configurar servidor)
   - `mbstring`
   - `openssl`
+  - *(Opcional)* `pdo_pgsql` / `pgsql` si conectas a Supabase desde tu PC
   - *(Opcional)* `pdo_mysql` si se va a conectar a un servidor MySQL/MariaDB.
 
 ---
@@ -133,28 +135,45 @@ Aplicación web progresiva (PWA) en **PHP 8 + SQLite/MySQL** para gestión de ca
 
 ---
 
-## 7. Despliegue en Vercel y Base de Datos en Producción
+## 7. Despliegue en Vercel y Persistencia Total en Supabase
 
-### Vercel (ya configurado)
-- Entra a **https://vercel.com/new** (no uses `v0.app`, ya que `v0.app` solo previsualiza proyectos Node/Next con `package.json`).
-- Importa el repositorio `EmanuelCord/d3iemapp`.
-- Deja **Framework Preset** en **`Other`** y **Build Command / Output Directory** vacíos.
-- Vercel usará `vercel.json` (`vercel-php@0.7.3`) y `api/index.php`.
+### 7.1. Base de Datos PostgreSQL (Supabase) — Todo guardado y persistente
+La app soporta nativamente **Supabase PostgreSQL** (`pdo_pgsql` incluido en `vercel-php@0.7.3`) e incluye:
+- Creación y migración automática de las 11 tablas (`users`, `products`, `clients`, `messages`, `orders`, `order_items`, `cart_items`, `categories`, `password_resets`, `pos_sales`, `sessions`) + sembrado inicial de usuarios y 22 productos si la BD está vacía.
+- **Sesiones persistentes en BD (`sessions`)** cuando corre en Vercel, para que el login y el carrito no se cierren entre instancias serverless.
+- Script SQL opcional en `database/supabase_schema.sql` por si deseas crear las tablas manualmente desde el **SQL Editor** de Supabase.
 
-> **Nota sobre SQLite en Vercel:** El sistema de archivos de Vercel es de solo lectura; cuando `VERCEL=1`, la app copia `data/d3iem.sqlite` a `/tmp/d3iem_data/d3iem.sqlite`. Esto sirve para pruebas y demos, pero `/tmp` es efímero entre reinicios de función.
->
-> **Nota sobre Netlify:** Netlify no ejecuta PHP en producción de forma nativa (solo sitios estáticos y funciones JS/Node/Go). Para producción con PHP usa Vercel o un hosting PHP tradicional (Hostinger, AlwaysData, Railway/Render).
+#### Pasos para configurar Supabase + Vercel:
+1. **Crear proyecto en Supabase** (`https://supabase.com/dashboard` → *New project*) y guardar tu contraseña de base de datos.
+2. **Copiar la URL del Pooler (MUY IMPORTANTE para Vercel):**
+   - Arriba en Supabase haz clic en el botón **Connect** → pestaña **Connection String** → **Method: Session pooler** (puerto `5432`) o **Transaction pooler** (puerto `6543`).
+   - Copia el URI que luce así:
+     `postgresql://postgres.xxxxxxxxxxxx:[TU_PASSWORD]@aws-0-sa-east-1.pooler.supabase.com:5432/postgres`
+   - *(No uses `db.xxxx.supabase.co:5432` porque esa dirección directa usa IPv6 y Vercel se conecta por IPv4.)*
+   - Reemplaza `[TU_PASSWORD]` por tu contraseña real de PostgreSQL (si tiene caracteres especiales como `@`, `#`, `$`, codifícalos en URL).
+3. **Configurar variables en Vercel:**
+   - Entra a tu proyecto en Vercel → **Settings** → **Environment Variables** y agrega para *Production / Preview / Development*:
+     ```env
+     DATABASE_URL=postgresql://postgres.xxxxxxxxxxxx:TU_PASSWORD@aws-0-sa-east-1.pooler.supabase.com:5432/postgres
+     ```
+     *(También acepta `SUPABASE_DB_URL` o `POSTGRES_URL`.)*
+4. *(Recomendado para que las fotos nuevas de productos y avatares también persistan)* **Configurar Supabase Storage:**
+   - En Supabase → **Storage** → **New bucket** → nombre `d3iem-media` → marca **Public bucket** → *Create bucket*.
+   - Ve a **Project Settings** → **API Keys** (o *API*) y copia el **Project URL** (`https://xxxx.supabase.co`) y la **service_role** key (secreta, solo para el servidor PHP en Vercel).
+   - Agrega en Vercel → **Environment Variables**:
+     ```env
+     SUPABASE_URL=https://xxxxxxxxxxxx.supabase.co
+     SUPABASE_SERVICE_ROLE_KEY=tu_service_role_key_secreta
+     SUPABASE_STORAGE_BUCKET=d3iem-media
+     ```
+5. **Redesplegar en Vercel:**
+   - Ve a **Deployments** → menú `...` del último deploy → **Redeploy** (o haz `git push`).
+   - Abre `https://catalogo-deiem.vercel.app/`: en la primera visita se crearán todas las tablas y datos iniciales directamente en tu base de datos de Supabase.
 
-### Variables de entorno para MySQL en producción
-Si deseas conectar MySQL/MariaDB persistente (Hostinger u otro proveedor), define estas variables de entorno (o en `data/.env.php` local, ignorado por Git):
-
-```env
-D3IEM_DB_DRIVER=mysql
-D3IEM_DB_HOST=tu_host_mysql
-D3IEM_DB_NAME=tu_base_de_datos
-D3IEM_DB_USER=tu_usuario
-D3IEM_DB_PASS=tu_password
-```
+### 7.2. Otras opciones (SQLite local / MySQL)
+- **Local (`127.0.0.1` / `localhost`):** Si no defines `DATABASE_URL`, usa automáticamente `data/d3iem.sqlite`.
+- **MySQL / MariaDB (Hostinger u otro):** Define `D3IEM_DB_DRIVER=mysql`, `D3IEM_DB_HOST`, `D3IEM_DB_NAME`, `D3IEM_DB_USER`, `D3IEM_DB_PASS` en variables de entorno o `data/.env.php`.
+- *(Nota sobre Netlify: no ejecuta PHP en producción de forma nativa; usa Vercel o un hosting PHP tradicional.)*
 
 ---
 

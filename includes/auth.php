@@ -244,6 +244,7 @@ function migrate_guest_cart_to_owner(PDO $pdo, string $oldKey, string $newKey): 
 
 /**
  * Valida que una ruta de imagen preexistente pertenezca a carpetas locales permitidas
+ * o a una URL pública válida de Supabase Storage.
  */
 function harmony_validate_local_image_path(string $path, string $default = ''): string {
     $clean = trim(str_replace('\\', '/', $path));
@@ -251,6 +252,13 @@ function harmony_validate_local_image_path(string $path, string $default = ''): 
         return $default;
     }
     if (preg_match('#^assets/img/(?:products|avatars)/[A-Za-z0-9._\- /]+\.(?:webp|png|jpg|jpeg|gif|svg)$#i', $clean)) {
+        return $clean;
+    }
+    $supaUrl = rtrim((string)(function_exists('d3iem_env_value') ? d3iem_env_value('SUPABASE_URL') : (getenv('SUPABASE_URL') ?: '')), '/');
+    if ($supaUrl !== '' && str_starts_with($clean, $supaUrl . '/storage/v1/object/public/')) {
+        return $clean;
+    }
+    if (preg_match('#^https://[A-Za-z0-9.-]+\.supabase\.co/storage/v1/object/public/[A-Za-z0-9._\-/]+\.(?:webp|png|jpg|jpeg|gif|svg)$#i', $clean)) {
         return $clean;
     }
     return $default;
@@ -286,7 +294,118 @@ function harmony_validate_uploaded_image(
     return [
         'tmp_name' => $tmp,
         'ext'      => $allowedMimes[$mime],
+        'mime'     => $mime,
     ];
+}
+
+/**
+ * Sube un archivo de imagen a Supabase Storage si SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY
+ * están definidos en variables de entorno; devuelve la URL pública o cadena vacía si no aplica.
+ */
+function d3iem_supabase_storage_upload(string $bytes, string $objectPath, string $mimeType = 'image/jpeg'): string {
+    $envGet = static function (string $key, string $fallback = ''): string {
+        if (function_exists('d3iem_env_value')) {
+            return d3iem_env_value($key, $fallback);
+        }
+        $v = getenv($key);
+        if ($v !== false && trim((string)$v) !== '') {
+            return trim((string)$v);
+        }
+        return $fallback;
+    };
+
+    $supaUrl = rtrim($envGet('SUPABASE_URL'), '/');
+    $supaKey = $envGet('SUPABASE_SERVICE_ROLE_KEY');
+    if ($supaKey === '') {
+        $supaKey = $envGet('SUPABASE_KEY');
+    }
+    if ($supaUrl === '' || $supaKey === '' || $bytes === '') {
+        return '';
+    }
+
+    $bucket = trim($envGet('SUPABASE_STORAGE_BUCKET', 'd3iem-media'), '/');
+    if ($bucket === '') {
+        $bucket = 'd3iem-media';
+    }
+
+    $cleanObj = ltrim(str_replace('\\', '/', $objectPath), '/');
+    $encodedObj = implode('/', array_map('rawurlencode', array_filter(explode('/', $cleanObj), static fn($p) => $p !== '')));
+    $uploadUrl = $supaUrl . '/storage/v1/object/' . rawurlencode($bucket) . '/' . $encodedObj;
+    $publicUrl = $supaUrl . '/storage/v1/object/public/' . rawurlencode($bucket) . '/' . $encodedObj;
+
+    $statusCode = 0;
+    if (function_exists('curl_init')) {
+        $ch = curl_init($uploadUrl);
+        if ($ch !== false) {
+            curl_setopt_array($ch, [
+                CURLOPT_POST           => true,
+                CURLOPT_POSTFIELDS     => $bytes,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT        => 15,
+                CURLOPT_HTTPHEADER     => [
+                    'Authorization: Bearer ' . $supaKey,
+                    'apikey: ' . $supaKey,
+                    'Content-Type: ' . $mimeType,
+                    'x-upsert: true',
+                ],
+            ]);
+            curl_exec($ch);
+            $statusCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+        }
+    } else {
+        $ctx = stream_context_create([
+            'http' => [
+                'method'        => 'POST',
+                'header'        => "Authorization: Bearer {$supaKey}\r\napikey: {$supaKey}\r\nContent-Type: {$mimeType}\r\nx-upsert: true\r\n",
+                'content'       => $bytes,
+                'timeout'       => 15,
+                'ignore_errors' => true,
+            ],
+        ]);
+        @file_get_contents($uploadUrl, false, $ctx);
+        if (!empty($http_response_header[0]) && preg_match('#HTTP/\S+\s+(\d+)#', $http_response_header[0], $m)) {
+            $statusCode = (int)$m[1];
+        }
+    }
+
+    if ($statusCode >= 200 && $statusCode < 300) {
+        return $publicUrl;
+    }
+    return '';
+}
+
+/**
+ * Guarda una imagen subida en Supabase Storage (si está configurado) o en disco local.
+ * Devuelve la URL pública o ruta relativa lista para guardar en BD, o '' si falla.
+ */
+function d3iem_save_uploaded_image(string $sourcePathOrBytes, bool $isRawBytes, string $relPath, string $mimeType = 'image/jpeg'): string {
+    $cleanRel = ltrim(str_replace('\\', '/', $relPath), '/');
+    $bytes = $isRawBytes ? $sourcePathOrBytes : @file_get_contents($sourcePathOrBytes);
+    if (!is_string($bytes) || $bytes === '') {
+        return '';
+    }
+
+    $objectPath = preg_replace('#^assets/img/#', '', $cleanRel);
+    $supaPublicUrl = d3iem_supabase_storage_upload($bytes, (string)$objectPath, $mimeType);
+    if ($supaPublicUrl !== '') {
+        return $supaPublicUrl;
+    }
+
+    $destAbs = dirname(__DIR__) . '/' . $cleanRel;
+    $destDir = dirname($destAbs);
+    if (!is_dir($destDir)) {
+        @mkdir($destDir, 0755, true);
+    }
+    if (!$isRawBytes && is_uploaded_file($sourcePathOrBytes)) {
+        if (@move_uploaded_file($sourcePathOrBytes, $destAbs)) {
+            return $cleanRel;
+        }
+    }
+    if (@file_put_contents($destAbs, $bytes) !== false) {
+        return $cleanRel;
+    }
+    return '';
 }
 
 /**

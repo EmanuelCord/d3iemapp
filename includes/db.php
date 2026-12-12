@@ -11,29 +11,12 @@ if (basename($_SERVER['SCRIPT_FILENAME'] ?? '') === basename(__FILE__)) {
 
 require_once __DIR__ . '/../app/bootstrap.php';
 
-$localEnvFile = __DIR__ . '/../data/.env.php';
-if (is_file($localEnvFile)) {
-    $envCfg = @include $localEnvFile;
-    if (is_array($envCfg)) {
-        foreach ($envCfg as $ek => $ev) {
-            if (is_string($ek) && $ek !== '' && is_scalar($ev) && getenv($ek) === false) {
-                @putenv($ek . '=' . (string)$ev);
-            }
-        }
-    }
-}
-
-$reqHostDb = strtolower((string)preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? $_SERVER['SERVER_NAME'] ?? '')));
-$isVercelEnvDb = (bool)getenv('VERCEL');
-$defaultDbDriver = ($isVercelEnvDb || $reqHostDb === '' || preg_match('/(\.alwaysdata\.net|\.freedev\.app|\.vercel\.app|^localhost$|^127\.0\.0\.1$)/i', $reqHostDb))
-    ? 'sqlite'
-    : 'mysql';
-
-if (!defined('DB_DRIVER')) define('DB_DRIVER', getenv('D3IEM_DB_DRIVER') ?: (getenv('HARMONY_DB_DRIVER') ?: $defaultDbDriver));
-if (!defined('DB_HOST'))   define('DB_HOST', getenv('D3IEM_DB_HOST') ?: (getenv('HARMONY_DB_HOST') ?: 'localhost'));
-if (!defined('DB_NAME'))   define('DB_NAME', getenv('D3IEM_DB_NAME') ?: (getenv('HARMONY_DB_NAME') ?: 'd3iem_app'));
-if (!defined('DB_USER'))   define('DB_USER', getenv('D3IEM_DB_USER') ?: (getenv('HARMONY_DB_USER') ?: 'root'));
-if (!defined('DB_PASS'))   define('DB_PASS', getenv('D3IEM_DB_PASS') ?: (getenv('HARMONY_DB_PASS') ?: ''));
+$cfgDbTop = function_exists('d3iem_resolve_db_config') ? d3iem_resolve_db_config() : ['driver' => 'sqlite', 'host' => 'localhost', 'name' => 'd3iem_app', 'user' => 'root', 'pass' => ''];
+if (!defined('DB_DRIVER')) define('DB_DRIVER', (string)$cfgDbTop['driver']);
+if (!defined('DB_HOST'))   define('DB_HOST', (string)$cfgDbTop['host']);
+if (!defined('DB_NAME'))   define('DB_NAME', (string)$cfgDbTop['name']);
+if (!defined('DB_USER'))   define('DB_USER', (string)$cfgDbTop['user']);
+if (!defined('DB_PASS'))   define('DB_PASS', (string)$cfgDbTop['pass']);
 
 if (!function_exists('d3iem_runtime_data_dir')) {
     function d3iem_runtime_data_dir(): string {
@@ -44,50 +27,63 @@ if (!function_exists('d3iem_runtime_data_dir')) {
     }
 }
 
-if (!function_exists('get_db')) {
-    function get_db(): PDO {
-        static $pdo = null;
-        if ($pdo !== null) {
-            return $pdo;
-        }
-
-        $options = [
-            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_EMULATE_PREPARES   => false,
-        ];
-
-        try {
-            if (DB_DRIVER === 'mysql') {
-                $dsn = sprintf('mysql:host=%s;dbname=%s;charset=utf8mb4', DB_HOST, DB_NAME);
-                $pdo = new PDO($dsn, DB_USER, DB_PASS, $options);
-            } else {
-                throw new Exception('Usar SQLite local');
-            }
-        } catch (Throwable $e) {
-            // Respaldo automático a SQLite local / Vercel /tmp
-            $isVercel = (bool)getenv('VERCEL');
-            $repoDataDir = __DIR__ . '/../data';
-            $dataDir = d3iem_runtime_data_dir();
-            if (!is_dir($dataDir)) {
-                @mkdir($dataDir, 0755, true);
-            }
-            if (!$isVercel) {
-                $htaccess = $dataDir . '/.htaccess';
-                if (!file_exists($htaccess)) {
-                    @file_put_contents($htaccess, "Deny from all\n");
+if (!function_exists('d3iem_last_insert_id')) {
+    function d3iem_last_insert_id(PDO $pdo, string $table = ''): int {
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        if ($driver === 'pgsql') {
+            if ($table !== '') {
+                try {
+                    return (int)$pdo->lastInsertId($table . '_id_seq');
+                } catch (Throwable $e) {}
+                if (preg_match('/^[a-z_][a-z0-9_]*$/i', $table)) {
+                    try {
+                        return (int)$pdo->query("SELECT COALESCE(MAX(id), 0) FROM {$table}")->fetchColumn();
+                    } catch (Throwable $e) {}
                 }
             }
-            $dbFile = $dataDir . '/d3iem.sqlite';
-            if ($isVercel && !file_exists($dbFile) && file_exists($repoDataDir . '/d3iem.sqlite')) {
-                @copy($repoDataDir . '/d3iem.sqlite', $dbFile);
-            }
-            $pdo = new PDO('sqlite:' . $dbFile, null, null, $options);
-            $pdo->exec('PRAGMA foreign_keys = ON;');
+            return 0;
         }
+        return (int)$pdo->lastInsertId();
+    }
+}
 
-        init_schema_and_seed($pdo);
-        return $pdo;
+if (!function_exists('d3iem_get_table_columns')) {
+    function d3iem_get_table_columns(PDO $pdo, string $table): array {
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $cols = [];
+        try {
+            if ($driver === 'pgsql') {
+                $stmt = $pdo->prepare("SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = :t");
+                $stmt->execute([':t' => strtolower($table)]);
+                foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                    $cols[strtolower((string)$row['column_name'])] = true;
+                }
+                $stmt->closeCursor();
+            } elseif ($driver === 'mysql') {
+                $stmt = $pdo->query("SHOW COLUMNS FROM `{$table}`");
+                if ($stmt) {
+                    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $col) {
+                        $cols[strtolower((string)$col['Field'])] = true;
+                    }
+                    $stmt->closeCursor();
+                }
+            } else {
+                $stmt = $pdo->query("PRAGMA table_info({$table})");
+                if ($stmt) {
+                    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $col) {
+                        $cols[strtolower((string)$col['name'])] = true;
+                    }
+                    $stmt->closeCursor();
+                }
+            }
+        } catch (Throwable $e) {}
+        return $cols;
+    }
+}
+
+if (!function_exists('get_db')) {
+    function get_db(): PDO {
+        return HarmonyDatabase::getConnection();
     }
 }
 
@@ -97,7 +93,26 @@ function ensure_password_resets_table(PDO $pdo): void {
     }
 
     $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
-    if ($driver === 'mysql') {
+    if ($driver === 'pgsql') {
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS password_resets (
+                id SERIAL PRIMARY KEY,
+                account_type VARCHAR(20) NOT NULL,
+                account_id INTEGER NOT NULL,
+                email VARCHAR(150) DEFAULT '',
+                phone VARCHAR(60) DEFAULT '',
+                channel VARCHAR(20) NOT NULL,
+                token_hash VARCHAR(64) NOT NULL,
+                request_code VARCHAR(20) DEFAULT '',
+                expires_at TIMESTAMP NOT NULL,
+                used_at TIMESTAMP DEFAULT NULL,
+                ip_address VARCHAR(60) DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+        $pdo->exec("CREATE INDEX IF NOT EXISTS idx_pw_resets_token ON password_resets(token_hash)");
+        $pdo->exec("CREATE INDEX IF NOT EXISTS idx_pw_resets_account ON password_resets(account_type, account_id)");
+    } elseif ($driver === 'mysql') {
         $pdo->exec("
             CREATE TABLE IF NOT EXISTS `password_resets` (
                 `id` INT AUTO_INCREMENT PRIMARY KEY,
@@ -156,7 +171,12 @@ function ensure_orders_company_schema(PDO $pdo): void {
     }
 
     try {
-        if ($driver === 'mysql') {
+        if ($driver === 'pgsql') {
+            $cols = d3iem_get_table_columns($pdo, 'orders');
+            if (!isset($cols['company'])) {
+                $pdo->exec("ALTER TABLE orders ADD COLUMN IF NOT EXISTS company VARCHAR(150) DEFAULT ''");
+            }
+        } elseif ($driver === 'mysql') {
             $cols = [];
             $stmt = $pdo->query("SHOW COLUMNS FROM `orders`");
             if ($stmt) {
@@ -214,7 +234,17 @@ function ensure_harmony_v36_schema_and_admin(PDO $pdo): void {
 
     try {
         $tables = ['users', 'clients', 'orders'];
-        if ($driver === 'mysql') {
+        if ($driver === 'pgsql') {
+            foreach ($tables as $tbl) {
+                $cols = d3iem_get_table_columns($pdo, $tbl);
+                if (!isset($cols['razon_social'])) {
+                    $pdo->exec("ALTER TABLE {$tbl} ADD COLUMN IF NOT EXISTS razon_social VARCHAR(150) DEFAULT ''");
+                }
+                if (!isset($cols['cuit_cuil'])) {
+                    $pdo->exec("ALTER TABLE {$tbl} ADD COLUMN IF NOT EXISTS cuit_cuil VARCHAR(60) DEFAULT ''");
+                }
+            }
+        } elseif ($driver === 'mysql') {
             foreach ($tables as $tbl) {
                 $cols = [];
                 $stmt = $pdo->query("SHOW COLUMNS FROM `$tbl`");
@@ -320,7 +350,18 @@ function ensure_harmony_v37_order_ownership(PDO $pdo): void {
     }
 
     try {
-        if ($driver === 'mysql') {
+        if ($driver === 'pgsql') {
+            $cols = d3iem_get_table_columns($pdo, 'orders');
+            if (!isset($cols['user_id'])) {
+                $pdo->exec("ALTER TABLE orders ADD COLUMN IF NOT EXISTS user_id INTEGER NOT NULL DEFAULT 0");
+            }
+            if (!isset($cols['client_id'])) {
+                $pdo->exec("ALTER TABLE orders ADD COLUMN IF NOT EXISTS client_id INTEGER NOT NULL DEFAULT 0");
+            }
+            if (!isset($cols['client_email'])) {
+                $pdo->exec("ALTER TABLE orders ADD COLUMN IF NOT EXISTS client_email VARCHAR(150) DEFAULT ''");
+            }
+        } elseif ($driver === 'mysql') {
             $cols = [];
             $stmt = $pdo->query("SHOW COLUMNS FROM `orders`");
             if ($stmt) {
@@ -489,7 +530,23 @@ function ensure_harmony_v40_security_isolation(PDO $pdo): void {
     }
 
     try {
-        if ($driver === 'mysql') {
+        if ($driver === 'pgsql') {
+            $msgCols = d3iem_get_table_columns($pdo, 'messages');
+            if (!isset($msgCols['owner_user_id'])) {
+                $pdo->exec("ALTER TABLE messages ADD COLUMN IF NOT EXISTS owner_user_id INTEGER NOT NULL DEFAULT 0");
+            }
+            if (!isset($msgCols['owner_client_id'])) {
+                $pdo->exec("ALTER TABLE messages ADD COLUMN IF NOT EXISTS owner_client_id INTEGER NOT NULL DEFAULT 0");
+            }
+            if (!isset($msgCols['owner_email'])) {
+                $pdo->exec("ALTER TABLE messages ADD COLUMN IF NOT EXISTS owner_email VARCHAR(150) DEFAULT ''");
+            }
+
+            $cartCols = d3iem_get_table_columns($pdo, 'cart_items');
+            if (!isset($cartCols['session_key'])) {
+                $pdo->exec("ALTER TABLE cart_items ADD COLUMN IF NOT EXISTS session_key VARCHAR(120) NOT NULL DEFAULT ''");
+            }
+        } elseif ($driver === 'mysql') {
             $msgCols = [];
             $stmtM = $pdo->query("SHOW COLUMNS FROM `messages`");
             if ($stmtM) {
@@ -632,7 +689,27 @@ function ensure_d3iem_pos_schema(PDO $pdo): void {
     }
 
     $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
-    if ($driver === 'mysql') {
+    if ($driver === 'pgsql') {
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS pos_sales (
+                id SERIAL PRIMARY KEY,
+                order_id INTEGER NOT NULL DEFAULT 0,
+                client_id INTEGER NOT NULL DEFAULT 0,
+                client_name VARCHAR(150) NOT NULL DEFAULT 'Consumidor Final',
+                client_email VARCHAR(150) DEFAULT '',
+                product_id INTEGER NOT NULL DEFAULT 0,
+                concept VARCHAR(200) NOT NULL,
+                quantity INTEGER NOT NULL DEFAULT 1,
+                payment_method VARCHAR(60) NOT NULL DEFAULT 'Efectivo',
+                gross_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+                discount_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+                voucher_code VARCHAR(60) DEFAULT '',
+                net_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+                receipt_number VARCHAR(100) DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+    } elseif ($driver === 'mysql') {
         $pdo->exec("
             CREATE TABLE IF NOT EXISTS `pos_sales` (
                 `id` INT AUTO_INCREMENT PRIMARY KEY,
@@ -746,10 +823,169 @@ function init_schema_and_seed(PDO $pdo): void {
     $lockFile = d3iem_runtime_data_dir() . '/.schema_v32_' . $driver . '.lock';
     $needBaseSchema = (empty($_SESSION['harmony_schema_v32']) || !file_exists($lockFile));
 
+    $isPgsql = ($driver === 'pgsql');
     $isMysql = ($driver === 'mysql');
 
     if ($needBaseSchema) {
-    if ($isMysql) {
+    if ($isPgsql) {
+        // Esquema para PostgreSQL (Supabase)
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS users (
+                id SERIAL PRIMARY KEY,
+                username VARCHAR(100) NOT NULL UNIQUE,
+                email VARCHAR(150) NOT NULL UNIQUE,
+                password_hash VARCHAR(255) NOT NULL,
+                role VARCHAR(50) NOT NULL DEFAULT 'Admin',
+                first_name VARCHAR(100) DEFAULT 'D3IEM',
+                last_name VARCHAR(100) DEFAULT '',
+                gender VARCHAR(30) DEFAULT 'Hombre',
+                birth_date VARCHAR(50) DEFAULT '23 Desember 2003',
+                phone VARCHAR(60) DEFAULT '+54 9 362 456 2950',
+                company VARCHAR(120) DEFAULT '',
+                razon_social VARCHAR(150) DEFAULT '',
+                cuit_cuil VARCHAR(60) DEFAULT '',
+                address VARCHAR(200) DEFAULT 'Dirección Comercial',
+                avatar VARCHAR(255) DEFAULT 'assets/img/avatars/cameron.webp',
+                notify_all SMALLINT DEFAULT 0,
+                notify_orders SMALLINT DEFAULT 0,
+                notify_messages SMALLINT DEFAULT 0,
+                notify_low_stock SMALLINT DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS products (
+                id SERIAL PRIMARY KEY,
+                sku VARCHAR(60) NOT NULL,
+                name VARCHAR(150) NOT NULL,
+                price NUMERIC(12,2) NOT NULL DEFAULT 0,
+                stock INTEGER NOT NULL DEFAULT 0,
+                category VARCHAR(100) NOT NULL DEFAULT 'Materiales de Construcción',
+                subcategory VARCHAR(100) DEFAULT 'Cemento y Áridos',
+                rating NUMERIC(3,1) DEFAULT 4.5,
+                reviews_count INTEGER DEFAULT 0,
+                is_favorite SMALLINT DEFAULT 0,
+                description TEXT,
+                bullet_1 VARCHAR(255),
+                bullet_2 VARCHAR(255),
+                bullet_3 VARCHAR(255),
+                image VARCHAR(255) NOT NULL,
+                image_2 VARCHAR(255) DEFAULT '',
+                image_3 VARCHAR(255) DEFAULT '',
+                image_4 VARCHAR(255) DEFAULT '',
+                in_catalog SMALLINT DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS clients (
+                id SERIAL PRIMARY KEY,
+                name VARCHAR(150) NOT NULL,
+                first_name VARCHAR(100) DEFAULT '',
+                last_name VARCHAR(100) DEFAULT '',
+                email VARCHAR(150) NOT NULL,
+                phone VARCHAR(60) NOT NULL,
+                gender VARCHAR(40) DEFAULT 'Male',
+                birth_date VARCHAR(60) DEFAULT '23 Desember 2003',
+                company VARCHAR(120) DEFAULT '',
+                razon_social VARCHAR(150) DEFAULT '',
+                cuit_cuil VARCHAR(60) DEFAULT '',
+                address VARCHAR(200) DEFAULT 'Av. Colón 1200, Córdoba',
+                password_hash VARCHAR(255) DEFAULT '',
+                orders_count INTEGER NOT NULL DEFAULT 0,
+                avatar VARCHAR(255) DEFAULT 'assets/img/avatars/cameron.webp',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS messages (
+                id SERIAL PRIMARY KEY,
+                owner_user_id INTEGER NOT NULL DEFAULT 0,
+                owner_client_id INTEGER NOT NULL DEFAULT 0,
+                owner_email VARCHAR(150) DEFAULT '',
+                sender VARCHAR(150) NOT NULL,
+                email VARCHAR(150) DEFAULT 'cliente@d3iem.com',
+                label VARCHAR(60) DEFAULT '',
+                subject VARCHAR(255) NOT NULL,
+                body TEXT,
+                folder VARCHAR(50) NOT NULL DEFAULT 'Principal',
+                is_starred SMALLINT NOT NULL DEFAULT 0,
+                is_checked SMALLINT NOT NULL DEFAULT 0,
+                is_unread SMALLINT NOT NULL DEFAULT 1,
+                time_label VARCHAR(40) NOT NULL DEFAULT '8:38 AM',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS orders (
+                id SERIAL PRIMARY KEY,
+                user_id INTEGER NOT NULL DEFAULT 0,
+                client_id INTEGER NOT NULL DEFAULT 0,
+                order_code VARCHAR(30) NOT NULL,
+                client_name VARCHAR(150) NOT NULL,
+                client_email VARCHAR(150) DEFAULT '',
+                client_avatar VARCHAR(255) DEFAULT 'assets/img/avatars/emanuel.webp',
+                address VARCHAR(255) NOT NULL,
+                company VARCHAR(150) DEFAULT '',
+                razon_social VARCHAR(150) DEFAULT '',
+                cuit_cuil VARCHAR(60) DEFAULT '',
+                order_date VARCHAR(60) NOT NULL,
+                date_iso VARCHAR(20) NOT NULL DEFAULT '2026-02-14',
+                quantity_label VARCHAR(80) NOT NULL,
+                amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+                status VARCHAR(50) NOT NULL DEFAULT 'Completo',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS order_items (
+                id SERIAL PRIMARY KEY,
+                order_id INTEGER NOT NULL,
+                sku VARCHAR(50) NOT NULL,
+                product_name VARCHAR(150) NOT NULL,
+                quantity INTEGER NOT NULL DEFAULT 1,
+                unit_price NUMERIC(12,2) NOT NULL DEFAULT 0,
+                total_price NUMERIC(12,2) NOT NULL DEFAULT 0
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS cart_items (
+                id SERIAL PRIMARY KEY,
+                session_key VARCHAR(120) NOT NULL DEFAULT '',
+                product_id INTEGER NOT NULL DEFAULT 0,
+                product_name VARCHAR(150) NOT NULL,
+                unit_price NUMERIC(12,2) NOT NULL DEFAULT 0,
+                stock_available INTEGER NOT NULL DEFAULT 8,
+                quantity INTEGER NOT NULL DEFAULT 1,
+                is_confirmed SMALLINT NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS categories (
+                id SERIAL PRIMARY KEY,
+                name VARCHAR(100) NOT NULL UNIQUE,
+                subcategories TEXT DEFAULT '',
+                display_order INTEGER NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS sessions (
+                id VARCHAR(128) PRIMARY KEY,
+                data TEXT NOT NULL,
+                last_activity INTEGER NOT NULL
+            )
+        ");
+    } elseif ($isMysql) {
         // Esquema para MySQL / MariaDB (Hostinger)
         $pdo->exec("
             CREATE TABLE IF NOT EXISTS `users` (
@@ -890,6 +1126,14 @@ function init_schema_and_seed(PDO $pdo): void {
                 `subcategories` TEXT DEFAULT '',
                 `display_order` INT NOT NULL DEFAULT 0,
                 `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS `sessions` (
+                `id` VARCHAR(128) PRIMARY KEY,
+                `data` MEDIUMTEXT NOT NULL,
+                `last_activity` INT NOT NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         ");
 
@@ -1113,6 +1357,14 @@ function init_schema_and_seed(PDO $pdo): void {
                 subcategories TEXT DEFAULT '',
                 display_order INTEGER NOT NULL DEFAULT 0,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS sessions (
+                id VARCHAR(128) PRIMARY KEY,
+                data TEXT NOT NULL,
+                last_activity INTEGER NOT NULL
             )
         ");
     }

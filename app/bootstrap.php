@@ -8,9 +8,149 @@ if (!defined('HARMONY_SECURE_ACCESS')) {
     define('HARMONY_SECURE_ACCESS', true);
 }
 
+require_once __DIR__ . '/Config/database.php';
+
+if (!class_exists('D3iemDbSessionHandler', false)) {
+    /**
+     * Manejador de sesiones PHP respaldado por base de datos (PostgreSQL / MySQL)
+     * para entornos serverless (Vercel) donde /tmp es efímero entre instancias.
+     */
+    class D3iemDbSessionHandler implements SessionHandlerInterface {
+        private PDO $pdo;
+        private string $driver;
+        private bool $tableEnsured = false;
+
+        public function __construct(PDO $pdo) {
+            $this->pdo = $pdo;
+            $this->driver = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        }
+
+        private function ensureTable(): void {
+            if ($this->tableEnsured) {
+                return;
+            }
+            if ($this->driver === 'pgsql') {
+                $this->pdo->exec("
+                    CREATE TABLE IF NOT EXISTS sessions (
+                        id VARCHAR(128) PRIMARY KEY,
+                        data TEXT NOT NULL,
+                        last_activity INTEGER NOT NULL
+                    )
+                ");
+            } elseif ($this->driver === 'mysql') {
+                $this->pdo->exec("
+                    CREATE TABLE IF NOT EXISTS `sessions` (
+                        `id` VARCHAR(128) PRIMARY KEY,
+                        `data` MEDIUMTEXT NOT NULL,
+                        `last_activity` INT NOT NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                ");
+            } else {
+                $this->pdo->exec("
+                    CREATE TABLE IF NOT EXISTS sessions (
+                        id VARCHAR(128) PRIMARY KEY,
+                        data TEXT NOT NULL,
+                        last_activity INTEGER NOT NULL
+                    )
+                ");
+            }
+            $this->tableEnsured = true;
+        }
+
+        public function open($path, $name): bool {
+            try {
+                $this->ensureTable();
+                return true;
+            } catch (Throwable $e) {
+                return false;
+            }
+        }
+
+        public function close(): bool {
+            return true;
+        }
+
+        #[\ReturnTypeWillChange]
+        public function read($id) {
+            try {
+                $this->ensureTable();
+                $stmt = $this->pdo->prepare("SELECT data FROM sessions WHERE id = :id LIMIT 1");
+                $stmt->execute([':id' => (string)$id]);
+                $data = $stmt->fetchColumn();
+                $stmt->closeCursor();
+                return is_string($data) ? $data : '';
+            } catch (Throwable $e) {
+                return '';
+            }
+        }
+
+        public function write($id, $data): bool {
+            try {
+                $this->ensureTable();
+                $now = time();
+                if ($this->driver === 'pgsql') {
+                    $sql = "INSERT INTO sessions (id, data, last_activity) VALUES (:id, :data, :ts)
+                            ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, last_activity = EXCLUDED.last_activity";
+                } elseif ($this->driver === 'mysql') {
+                    $sql = "INSERT INTO `sessions` (`id`, `data`, `last_activity`) VALUES (:id, :data, :ts)
+                            ON DUPLICATE KEY UPDATE `data` = VALUES(`data`), `last_activity` = VALUES(`last_activity`)";
+                } else {
+                    $sql = "INSERT OR REPLACE INTO sessions (id, data, last_activity) VALUES (:id, :data, :ts)";
+                }
+                $stmt = $this->pdo->prepare($sql);
+                return $stmt->execute([
+                    ':id'   => (string)$id,
+                    ':data' => (string)$data,
+                    ':ts'   => $now,
+                ]);
+            } catch (Throwable $e) {
+                return false;
+            }
+        }
+
+        public function destroy($id): bool {
+            try {
+                $this->ensureTable();
+                $stmt = $this->pdo->prepare("DELETE FROM sessions WHERE id = :id");
+                return $stmt->execute([':id' => (string)$id]);
+            } catch (Throwable $e) {
+                return false;
+            }
+        }
+
+        #[\ReturnTypeWillChange]
+        public function gc($max_lifetime) {
+            try {
+                $this->ensureTable();
+                $expiredBefore = time() - max(60, (int)$max_lifetime);
+                $stmt = $this->pdo->prepare("DELETE FROM sessions WHERE last_activity < :exp");
+                $stmt->execute([':exp' => $expiredBefore]);
+                return $stmt->rowCount();
+            } catch (Throwable $e) {
+                return false;
+            }
+        }
+    }
+}
+
 // 1. Configuración Segura de Sesiones PHP (Debe ejecutarse antes de enviar encabezados)
 function start_secure_session(): void {
     if (session_status() === PHP_SESSION_NONE) {
+        $isVercel = !empty(getenv('VERCEL')) || !empty($_ENV['VERCEL']) || !empty($_SERVER['VERCEL']);
+        $forceDbSessions = ((string)(getenv('D3IEM_DB_SESSIONS') ?: '') === '1');
+        if ($isVercel || $forceDbSessions) {
+            try {
+                $cfg = d3iem_resolve_db_config();
+                if (in_array($cfg['driver'] ?? '', ['pgsql', 'mysql'], true) || $forceDbSessions) {
+                    $sessPdo = HarmonyDatabase::getConnection();
+                    $handler = new D3iemDbSessionHandler($sessPdo);
+                    @session_set_save_handler($handler, true);
+                }
+            } catch (Throwable $e) {
+                // Fallback seguro al manejador de archivos si la DB aún no está configurada
+            }
+        }
+
         $isHttps = (
             (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ||
             (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https') ||
@@ -73,7 +213,6 @@ if (!headers_sent()) {
 require_once __DIR__ . '/Security/Firewall.php';
 require_once __DIR__ . '/Security/RateLimiter.php';
 require_once __DIR__ . '/Security/Sanitizer.php';
-require_once __DIR__ . '/Config/database.php';
 
 // Inicializar token CSRF seguro en sesión
 HarmonySanitizer::getCsrfToken();

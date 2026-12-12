@@ -222,7 +222,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':ql'  => (string)$totalQty,
                         ':am'  => $summary['total']
                     ]);
-                    $newOrderId = (int)$pdo->lastInsertId();
+                    $newOrderId = d3iem_last_insert_id($pdo, 'orders');
 
                     $stmtInsItem = $pdo->prepare("
                         INSERT INTO order_items (order_id, sku, product_name, quantity, unit_price, total_price)

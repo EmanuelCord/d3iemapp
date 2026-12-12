@@ -29,7 +29,7 @@ $realPendingCount = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE status I
 
 // Obtener pedidos reales para la tabla inferior del Dashboard
 if ($q !== '') {
-    $stmtOrd = $pdo->prepare("SELECT * FROM orders WHERE client_name LIKE :q OR address LIKE :q2 OR order_code LIKE :q3 ORDER BY id DESC");
+    $stmtOrd = $pdo->prepare("SELECT * FROM orders WHERE LOWER(COALESCE(client_name, '')) LIKE LOWER(:q) OR LOWER(COALESCE(address, '')) LIKE LOWER(:q2) OR LOWER(COALESCE(order_code, '')) LIKE LOWER(:q3) ORDER BY id DESC");
     $stmtOrd->execute([':q' => "%$q%", ':q2' => "%$q%", ':q3' => "%$q%"]);
 } else {
     $stmtOrd = $pdo->query("SELECT * FROM orders ORDER BY id DESC");

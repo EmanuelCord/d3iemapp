@@ -60,7 +60,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ':am'  => $amount,
                 ':st'  => $status
             ]);
-            $newOrderId = (int)$pdo->lastInsertId();
+            $newOrderId = d3iem_last_insert_id($pdo, 'orders');
 
             // Crear ítem asociado para el detalle
             $stmtIt = $pdo->prepare("
@@ -116,7 +116,7 @@ if ($estadoFilter !== '') {
 }
 
 if ($q !== '') {
-    $sql .= " AND (client_name LIKE :q OR address LIKE :q2 OR order_code LIKE :q3)";
+    $sql .= " AND (LOWER(COALESCE(client_name, '')) LIKE LOWER(:q) OR LOWER(COALESCE(address, '')) LIKE LOWER(:q2) OR LOWER(COALESCE(order_code, '')) LIKE LOWER(:q3))";
     $params[':q'] = "%$q%";
     $params[':q2'] = "%$q%";
     $params[':q3'] = "%$q%";
